@@ -1,0 +1,33 @@
+# Sensitive Twilio 2FA codes
+twilio_2FA_recovery_code.txt
+twilio_2FA_recover_code.txt
+twilio_2FA_*.txt
+
+# Python envs and caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Environment files
+.env
+.env.local
+
+# Node/Frontend dependencies and builds
+node_modules/
+dist/
+.svelte-kit/
+.next/
+
+# IDE files
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+
+# OS files
+.DS_Store
+Thumbs.db
