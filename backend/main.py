@@ -14,7 +14,7 @@ from app.schemas import AnalysisRequest, AnalysisResponse
 import os
 from groq import Groq
 from app.schemas import MultilingualScamSchema
-from app.services.gemini import analyze_transcript as gemini_analyze_transcript, provider_status
+from app.services.gemini import analyze_transcript as gemini_analyze_transcript, provider_status, get_client
 
 async def analyze_transcript(transcript: str, timeout: float = None) -> MultilingualScamSchema:
     return await gemini_analyze_transcript(transcript, timeout)

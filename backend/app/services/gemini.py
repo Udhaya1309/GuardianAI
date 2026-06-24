@@ -76,7 +76,14 @@ async def analyze_transcript(transcript: str, timeout: float = None) -> Multilin
     if not transcript or not transcript.strip():
         raise ValueError("The transcript buffer is empty.")
 
-    client = get_client()
+    client = None
+    last_error = None
+    try:
+        client = get_client()
+    except ValueError as e:
+        last_error = e
+        provider_status["gemini"] = "offline"
+        logger.warning(f"Google GenAI client initialization skipped or failed: {e}")
 
     system_instruction = (
         "You are an elite multilingual cybersecurity firewall and data pipeline agent.\n"
@@ -107,12 +114,11 @@ async def analyze_transcript(transcript: str, timeout: float = None) -> Multilin
     candidates = []
     if settings.gemini_model:
         candidates.append(settings.gemini_model)
-    for model in ["gemini-1.5-pro", "gemini-1.5-flash", "gemini-flash-latest"]:
+    for model in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.5-flash", "gemini-flash-latest"]:
         if model not in candidates:
             candidates.append(model)
 
     response = None
-    last_error = None
     api_error_hit = False
 
     # Check for google-api-core exception library safely
@@ -121,48 +127,49 @@ async def analyze_transcript(transcript: str, timeout: float = None) -> Multilin
     except ImportError:
         google_exceptions = None
 
-    for model_name in candidates:
-        logger.info(f"Attempting scam analysis using model: {model_name}")
-        try:
-            response = await asyncio.wait_for(
-                client.aio.models.generate_content(
-                    model=model_name,
-                    contents=transcript,
-                    config=config,
-                ),
-                timeout=effective_timeout
-            )
-            # If successful, exit the loop
-            logger.info(f"Scam analysis successful using model: {model_name}")
-            provider_status["gemini"] = "online"
-            break
-        except errors.APIError as e:
-            last_error = e
-            api_error_hit = True
-            provider_status["gemini"] = "offline"
-            logger.warning(
-                f"Model {model_name} failed with API error: {str(e)}. "
-                "Trying next candidate in fallback chain..."
-            )
-            continue
-        except asyncio.TimeoutError as e:
-            last_error = e
-            provider_status["gemini"] = "offline"
-            logger.warning(
-                f"Model {model_name} timed out. "
-                "Trying next candidate in fallback chain..."
-            )
-            continue
-        except Exception as e:
-            last_error = e
-            if google_exceptions and isinstance(e, google_exceptions.GoogleAPIError):
+    if client is not None:
+        for model_name in candidates:
+            logger.info(f"Attempting scam analysis using model: {model_name}")
+            try:
+                response = await asyncio.wait_for(
+                    client.aio.models.generate_content(
+                        model=model_name,
+                        contents=transcript,
+                        config=config,
+                    ),
+                    timeout=effective_timeout
+                )
+                # If successful, exit the loop
+                logger.info(f"Scam analysis successful using model: {model_name}")
+                provider_status["gemini"] = "online"
+                break
+            except errors.APIError as e:
+                last_error = e
                 api_error_hit = True
                 provider_status["gemini"] = "offline"
-            logger.warning(
-                f"Model {model_name} failed with unexpected error: {str(e)}. "
-                "Trying next candidate in fallback chain..."
-            )
-            continue
+                logger.warning(
+                    f"Model {model_name} failed with API error: {str(e)}. "
+                    "Trying next candidate in fallback chain..."
+                )
+                continue
+            except asyncio.TimeoutError as e:
+                last_error = e
+                provider_status["gemini"] = "offline"
+                logger.warning(
+                    f"Model {model_name} timed out. "
+                    "Trying next candidate in fallback chain..."
+                )
+                continue
+            except Exception as e:
+                last_error = e
+                if google_exceptions and isinstance(e, google_exceptions.GoogleAPIError):
+                    api_error_hit = True
+                    provider_status["gemini"] = "offline"
+                logger.warning(
+                    f"Model {model_name} failed with unexpected error: {str(e)}. "
+                    "Trying next candidate in fallback chain..."
+                )
+                continue
 
     if response is None:
         logger.warning(
@@ -213,15 +220,27 @@ async def analyze_transcript(transcript: str, timeout: float = None) -> Multilin
                 f"Groq failed: {str(groq_err)}). Deploying emergency local mock."
             )
             provider_status["groq"] = "offline"
+            
+            # Local keyword-based heuristic fallback to avoid false positives on safe messages
+            scam_keywords = [
+                "verification code", "otp", "one-time password", "freeze", "legal action",
+                "bank", "ssn", "social security", "irs", "refund", "bitcoin", "crypto",
+                "renew", "geek squad", "wallet", "password", "card details", "credit card",
+                "wire transfer", "gift card"
+            ]
+            text_lower = transcript.lower()
+            has_scam_keyword = any(kw in text_lower for kw in scam_keywords)
+            
             return MultilingualScamSchema(
-                is_scam=True,
-                confidence_score=90,
+                is_scam=has_scam_keyword,
+                confidence_score=75 if has_scam_keyword else 10,
                 primary_language_detected="en",
                 language_code_switching_detected=False,
-                scam_category="Emergency Local Intercept",
-                detected_red_flags=["All AI Providers Offline"],
-                english_translation_summary="Network layer warning: System disconnected from cloud inference. Local heuristics flagged high structural match indicators.",
-                recommended_action="EXERCISE EXTREME CAUTION. REBOOT THE FIREWALL ENGINE."
+                scam_category="Emergency Local Intercept" if has_scam_keyword else "None",
+                detected_red_flags=["All AI Providers Offline", "Local Heuristic Triggered"] if has_scam_keyword else ["All AI Providers Offline"],
+                english_translation_summary="[Local Fallback] Network layer warning: System disconnected from cloud inference. " + 
+                    ("Local heuristics flagged potential risk indicators." if has_scam_keyword else "No critical risk indicators matched locally."),
+                recommended_action="EXERCISE CAUTION. REBOOT THE FIREWALL ENGINE." if has_scam_keyword else "Safe to proceed (AI Offline, local heuristics clean)."
             )
 
     try:
